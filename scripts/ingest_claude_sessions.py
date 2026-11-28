@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Load Claude.app sessions (Code tab / Claude Code CLI and Cowork) into knowledge-search.
 
-Both keep Claude Code-format JSONL transcripts on this Mac:
-  code:   ~/.claude/projects/<cwd>/<session>.jsonl
+Both keep Claude Code-format JSONL transcripts on this machine:
+  code:   ~/.claude/projects/<cwd>/<session>.jsonl   (macOS and Linux)
   cowork: ~/Library/Application Support/Claude/local-agent-mode-sessions/
-          <account>/<org>/local_<id>/.claude/projects/<cwd>/<session>.jsonl
+          <account>/<org>/local_<id>/.claude/projects/<cwd>/<session>.jsonl   (macOS only)
 Plain claude.ai chats live on Anthropic's servers, not on disk, so they are not covered.
 
 Stores user and assistant text. Thinking, tool results and sub-agent
@@ -14,6 +14,9 @@ transcripts are omitted; tool calls are kept as names. source_id is
 Incremental (--state): remembers the byte offset of each transcript and sends
 only lines appended since. When a session's title changes, the whole file is
 re-sent so earlier messages get the new title.
+
+--dry-run counts what would be sent (honouring --state) without contacting the
+API or writing the state file.
 """
 
 from __future__ import annotations
@@ -173,13 +176,17 @@ def main() -> None:
     parser.add_argument("--batch", type=int, default=40)
     parser.add_argument("--state", type=Path, default=None, help="incremental: remember file offsets here")
     parser.add_argument("--quiet", action="store_true", help="print only on failure")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="count the messages that would be sent; send nothing, write no state")
     args = parser.parse_args()
     _load_env()
     host = args.host or os.environ.get("KS_HOST_LABEL", "")
+    if not host and args.dry_run:
+        host = "dry-run"  # only used in source_id, which is not sent
     if not host:
         sys.exit("host label is missing: pass --host or set KS_HOST_LABEL")
     state = _read_state(args.state)
-    ingested = chunks = files_sent = 0
+    ingested = chunks = files_sent = messages = 0
     for source, path in transcripts():
         key = str(path)
         prev = state.get(key, {})
@@ -195,17 +202,24 @@ def main() -> None:
             blob = fh.read()
         end = blob.rfind(b"\n") + 1  # leave a half-written last line for the next run
         docs = documents(blob[:end].splitlines(), host, source, title, path)
+        messages += len(docs)
+        files_sent += 1 if docs else 0
+        if args.dry_run:
+            if not args.quiet and docs:
+                print(f"{source} {path.name} messages={len(docs)}", flush=True)
+            continue
         for i in range(0, len(docs), args.batch):
             result = _post(docs[i : i + args.batch])
             ingested += int(result.get("ingested", 0))
             chunks += int(result.get("chunks", 0))
-        files_sent += 1 if docs else 0
         state[key] = {"offset": offset + end, "title": title}
         if args.state:
             _write_state(args.state, state)
         if not args.quiet and docs:
             print(f"{source} {path.name} messages={len(docs)} chunks={chunks}", flush=True)
-    if not args.quiet:
+    if args.dry_run:
+        print(json.dumps({"dry_run": True, "messages": messages, "files": files_sent}, ensure_ascii=False))
+    elif not args.quiet:
         print(json.dumps({"ingested": ingested, "chunks": chunks, "files": files_sent}, ensure_ascii=False))
 
 

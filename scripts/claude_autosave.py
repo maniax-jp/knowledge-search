@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""launchd body: save new Claude.app session messages and Claude Code memory notes of this Mac to knowledge-search.
+"""Timer body: save new Claude session messages and Claude Code memory notes of this machine to knowledge-search.
 
-Run every 10 minutes by the LaunchAgent that install_claude_app.py creates.
+Run every 10 minutes by the LaunchAgent that install_claude_app.py creates (macOS)
+or by the systemd user timer / cron entry that install_claude_linux.py creates (Linux).
 Stdlib only.
 
 - Reads KS_API_URL / KS_API_KEY / KS_HOST_LABEL from ~/.config/knowledge-search/client.env.
 - Incremental: file offsets are kept in ~/.config/knowledge-search/claude_autosave.json.
 - One line per run in ~/.config/knowledge-search/logs/claude_autosave.log.
-  On failure also shows a macOS notification. Always exits 0.
+  On failure the output goes to the log and to stdout (the systemd journal on Linux);
+  macOS also shows a notification. Always exits 0.
 """
 
 from __future__ import annotations
@@ -46,8 +48,9 @@ def main() -> None:
             fh.write(out + "\n")
     if not ok:
         msg = "knowledge-search への Claude セッション保存に失敗しました。詳細: " + str(LOG)
-        subprocess.run(["osascript", "-e", f"display notification {msg!r} with title \"knowledge-search\""],
-                       capture_output=True)
+        if sys.platform == "darwin":
+            subprocess.run(["osascript", "-e", f"display notification {msg!r} with title \"knowledge-search\""],
+                           capture_output=True)
         print(msg)
         print("\n".join(out.splitlines()[-3:]))
 

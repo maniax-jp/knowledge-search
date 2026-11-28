@@ -75,7 +75,7 @@ hermes gateway restart
 
 ### エージェントのメモリを知識として保存
 
-自動保存（Hermes の cron と Claude.app の LaunchAgent）は、会話に続けてメモリも `kind=knowledge` で保存する。本体は `scripts/ingest_memories.py`。
+自動保存（Hermes の cron、Claude.app の LaunchAgent、Linux の Claude Code のタイマー）は、会話に続けてメモリも `kind=knowledge` で保存する。本体は `scripts/ingest_memories.py`。
 
 - Claude Code: `~/.claude/projects/<project>/memory/*.md`。1 ファイル 1 件。索引の `MEMORY.md` は除く。タグは `memory` / ラベル / `claude` / プロジェクト名 / メモリの種類。
 - Hermes: `~/.hermes/memories/MEMORY.md` と `USER.md`。`§` で区切った 1 項目を 1 件にする。タグは `memory` / ラベル / `hermes` / `memory` か `user`。
@@ -127,6 +127,34 @@ python3 ~/knowledge-search/scripts/install_claude_app.py --label host-a-claude
 - 転記ファイルごとに保存済みのバイト位置を `~/.config/knowledge-search/claude_autosave.json` に記録し、追記分だけ送る。タイトルが変わったファイルは全体を送り直す（上書きなので重複しない）。
 - ユーザーとアシスタントの本文を保存する。思考・ツール結果・サブエージェントは保存しない。ツール呼び出しは名前だけ残す。
 - 通常のチャット（claude.ai の会話）は Anthropic のサーバーにあり、Mac に転記が無いので保存しない。
+
+### Claude Code（Linux）
+
+Linux マシンごとに一度だけ実行する。何度実行しても安全。鍵と URL は `~/.config/knowledge-search/client.env`、`~/.hermes/.env` の順で読む。無ければ `--env-file` と `--api-url` で渡す。
+
+```bash
+git clone https://github.com/<owner>/knowledge-search.git ~/knowledge-search   # 既にあれば git pull
+python3 ~/knowledge-search/scripts/install_claude_linux.py --label host-b-claude --dry-run   # 何も書かずに内容を確認
+python3 ~/knowledge-search/scripts/install_claude_linux.py --label host-b-claude
+```
+
+`install_claude_linux.py` が行うこと:
+
+- `~/.config/knowledge-search/client.env` に `KS_API_URL` / `KS_API_KEY` / `KS_HOST_LABEL` を書く（chmod 600）。
+- API に届くことと、ラベルがほかのマシンで使われていないことを確かめる（そのマシンのデータなら `--adopt`）。
+- Claude Code（`~/.claude/projects/*/*.jsonl`）の過去セッションを一度だけ全部保存する。
+- `scripts/claude_autosave.py` を 10 分ごとに実行する。systemd のユーザーマネージャーが使えれば user timer `knowledge-search-claude-autosave.timer`（`~/.config/systemd/user/`）、使えなければ crontab の 1 行（末尾に `# knowledge-search claude-autosave`）。入れるのは片方だけで、もう片方が残っていれば消す。`--scheduler systemd|cron` で指定もできる。
+- user timer はログアウトすると止まるので、`loginctl enable-linger` を試す。権限が無くて失敗したら、実行すべきコマンドを表示する。
+
+`--dry-run` は書き込み・送信・タイマーの登録をしない。API とラベルの確認（読み取りだけ）、送る予定のメッセージ数、作るユニットファイルか crontab の行を表示する。
+
+保存の仕方は Claude.app と同じ（`source_id` は `<label>:<行の uuid>`、差分は `claude_autosave.json`、メモリも保存）。違うところ:
+
+- 失敗の通知は出ない。`~/.config/knowledge-search/logs/claude_autosave.log` と標準出力（systemd なら `journalctl --user -u knowledge-search-claude-autosave.service`）に出る。
+- MCP の登録はしない。検索ツールも使うなら `claude mcp add --scope user knowledge-search -- python3 ~/knowledge-search/scripts/mcp_stdio_bridge.py`。
+- コードの更新は `git pull` だけでよい。リポジトリの場所や Python を変えたらインストーラを実行し直す。
+
+送る件数だけ数えるには `python3 scripts/ingest_claude_sessions.py --dry-run`（`--state` を付けると未送信分だけ。何も送らず、状態ファイルも書かない）。
 
 ## API
 
